@@ -91,6 +91,15 @@ constexpr uint8_t CAPABILITIES_SWING = static_cast<uint8_t>(xye::Capabilities::S
 /// Applies to both the XYE-bus internal temperature and any external follow_me sensor value.
 constexpr float VISUAL_CURRENT_TEMPERATURE_STEP = 0.01f;
 
+/// Fahrenheit temperature offset used when converting a Follow-Me sensor value for ESPHome.
+constexpr float FAHRENHEIT_CELSIUS_OFFSET = 32.0f;
+/// Fahrenheit-to-Celsius scale used when converting a Follow-Me sensor value for ESPHome.
+constexpr float FAHRENHEIT_TO_CELSIUS_SCALE = 5.0f / 9.0f;
+/// Placeholder Follow-Me temperature for static-pressure frames before any temperature update.
+constexpr uint8_t DEFAULT_FOLLOW_ME_TEMPERATURE = 0;
+/// Number of C6 INIT frames the wired controller sends when enabling Follow-Me.
+constexpr uint8_t FOLLOW_ME_INIT_TRANSMISSIONS = 3;
+
 constexpr uint8_t OP_FLAG_WATER_PUMP = static_cast<uint8_t>(xye::OperationFlags::WATER_PUMP);
 constexpr uint8_t OP_FLAG_WATER_LOCK = static_cast<uint8_t>(xye::OperationFlags::WATER_LOCK);
 
@@ -228,11 +237,12 @@ class ClimateMideaXYE : public PollingComponent, public climate::Climate, public
   uint16_t miss_count_{0};          // consecutive unanswered polls (normal mode)
   bool discovering_{false};         // true while a sweep is in progress
   uint8_t scan_addr_{0x00};         // address currently being probed
-  // Tracks whether Follow-Me has been initialized after mode change.
-  // When false, the next Follow-Me update sends an INIT subcommand (0x06).
-  // When true, Follow-Me updates send a regular UPDATE subcommand (0x02).
-  bool followMeInit;
-  uint8_t lastFollowMeTemperature;
+  /// Number of Follow-Me INIT frames still required before sending UPDATE frames.
+  uint8_t follow_me_init_remaining_{FOLLOW_ME_INIT_TRANSMISSIONS};
+  /// Last Celsius temperature supplied for a Follow-Me command.
+  float lastFollowMeTemperature_{NAN};
+  /// True after a Follow-Me temperature has been supplied by a sensor or action.
+  bool hasFollowMeTemperature_{false};
   // Number of upcoming QUERY responses whose reported mode should be
   // ignored after we issue a SET. Prevents a transient mode flap
   // (e.g. cool -> off -> cool) while the unit acknowledges the new mode.
@@ -289,6 +299,7 @@ class ClimateMideaXYE : public PollingComponent, public climate::Climate, public
   uint32_t CalculateGetTime(uint8_t time);
   void update_current_temperature_from_sensors_(bool &need_publish);
   void on_follow_me_sensor_update_(float state);
+  void prepare_follow_me_command_(float temperature);
 };
 
 }  // namespace xye

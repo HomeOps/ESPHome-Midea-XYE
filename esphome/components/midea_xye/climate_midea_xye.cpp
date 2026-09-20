@@ -1,5 +1,7 @@
 #ifdef USE_ARDUINO
 
+#include <inttypes.h>
+
 #include "climate_midea_xye.h"
 
 #include "esphome/core/log.h"
@@ -40,9 +42,9 @@ template<typename T> void update_property(T &property, const T &value, bool &fla
 void ClimateMideaXYE::control(const ClimateCall &call) {
   if (call.get_mode().has_value()) {
     this->mode = call.get_mode().value();
-    // Reset Follow-Me initialization flag when mode changes to ensure
-    // proper initialization sequence is sent on next Follow-Me update
-    followMeInit = false;
+    // The wired controller sends three INIT frames after a mode change before
+    // it resumes normal Follow-Me updates.
+    follow_me_init_remaining_ = FOLLOW_ME_INIT_TRANSMISSIONS;
   }
   if (call.get_target_temperature().has_value())
     this->target_temperature = call.get_target_temperature().value();
@@ -67,7 +69,7 @@ void ClimateMideaXYE::setup() {
   controlState = ControlState::SEND_QUERY;
   queuedCommand = ControlState::WAIT_DATA;
   ForceReadNextCycle = 1;
-  followMeInit = false;
+  follow_me_init_remaining_ = FOLLOW_ME_INIT_TRANSMISSIONS;
 
   // Register custom modes on the Climate base class. ESPHome 2026.4.0
   // deprecated the equivalent ClimateTraits setters in favor of these.
@@ -171,7 +173,10 @@ void ClimateMideaXYE::sendRecv(uint8_t cmdSent) {
             controlState = ControlState::SEND_QUERY;
             break;
           case CLIENT_COMMAND_FOLLOWME:
-            controlState = ControlState::SEND_QUERY;
+            controlState = this->mode != ClimateMode::CLIMATE_MODE_OFF &&
+                                   this->follow_me_init_remaining_ > 0
+                               ? ControlState::SEND_FOLLOWME
+                               : ControlState::SEND_QUERY;
             break;
         }
       }
@@ -300,8 +305,23 @@ void ClimateMideaXYE::update() {
       // If the AC mode changed, follow-me should be
       // refreshed, if emulating the wired controller's
       // behavior.
+      const bool sending_init =
+          this->mode != ClimateMode::CLIMATE_MODE_OFF && this->follow_me_init_remaining_ > 0;
+      if (this->mode != ClimateMode::CLIMATE_MODE_OFF) {
+        if (!this->hasFollowMeTemperature_) {
+          // A SET always schedules this state, even when Follow-Me is not configured.
+          // Do not send an uninitialized C6 frame in that case.
+          controlState = ControlState::SEND_QUERY;
+          break;
+        }
+        // setTransmitParams() replaces tx_data with the preceding C3 frame. Rebuild
+        // C6 here so a mode change sends the cached remote temperature, not C3 data.
+        this->prepare_follow_me_command_(this->lastFollowMeTemperature_);
+      }
       cmdSent = CLIENT_COMMAND_FOLLOWME;
       sendRecv(cmdSent);
+      if (sending_init)
+        this->follow_me_init_remaining_--;
       if (this->mode == ClimateMode::CLIMATE_MODE_OFF) {
         ESP_LOGI(Constants::TAG, "Set static pressure.");
       } else {
@@ -580,8 +600,8 @@ climate::ClimateTraits ClimateMideaXYE::traits() {
 
 void ClimateMideaXYE::dump_config() {
   ESP_LOGCONFIG(Constants::TAG, "MideaXYE:");
-  ESP_LOGCONFIG(Constants::TAG, "  [x] Period: %dms", this->get_update_interval());
-  ESP_LOGCONFIG(Constants::TAG, "  [x] Response timeout: %dms", this->response_timeout);
+  ESP_LOGCONFIG(Constants::TAG, "  [x] Period: %" PRIu32 "ms", this->get_update_interval());
+  ESP_LOGCONFIG(Constants::TAG, "  [x] Response timeout: %" PRIu32 "ms", this->response_timeout);
   ESP_LOGCONFIG(Constants::TAG, "  [x] Use Fahrenheit: %d", this->use_fahrenheit_);
 
 #ifdef USE_REMOTE_TRANSMITTER
@@ -597,21 +617,7 @@ void ClimateMideaXYE::do_follow_me(float temperature, bool beeper) {
   IrFollowMeData data(static_cast<uint8_t>(lroundf(temperature)), beeper);
   this->transmitter_.transmit(data);
 #else
-  // Prepare Follow-Me command for temperature update
-  tx_data = TransmitData(Command::FOLLOW_ME, this->address_);
-  auto &d = tx_data.message.data.standard;
-
-  // timer_stop is a subcommand type field for Follow-Me commands.
-  // Subcommand values: 0x06=Init, 0x02=Update, 0x04=Static pressure
-  // The followMeInit flag tracks whether we've sent the initialization command.
-  // It gets reset to false whenever the AC mode changes (see control() function),
-  // ensuring a proper initialization sequence after mode changes.
-  d.timer_stop = followMeInit ? FOLLOWME_SUBCOMMAND_UPDATE : FOLLOWME_SUBCOMMAND_INIT;
-  if (!followMeInit)
-    followMeInit = true;
-  lastFollowMeTemperature = static_cast<uint8_t>(lroundf(temperature));
-  d.mode_flags = static_cast<ModeFlags>(lastFollowMeTemperature);
-  tx_data.update_crc();
+  this->prepare_follow_me_command_(temperature);
   // Only send if mode is something other than off.
   // Wired controller does not send Follow-Me command when off.
   if (this->mode != ClimateMode::CLIMATE_MODE_OFF) {
@@ -622,6 +628,22 @@ void ClimateMideaXYE::do_follow_me(float temperature, bool beeper) {
     }
     ESP_LOGI(Constants::TAG, "Queued Follow-Me data.");
   }
+#endif
+}
+
+void ClimateMideaXYE::prepare_follow_me_command_(float temperature) {
+#ifndef USE_REMOTE_TRANSMITTER
+  // Prepare Follow-Me command for temperature update
+  tx_data = TransmitData(Command::FOLLOW_ME, this->address_);
+  auto &d = tx_data.message.data.standard;
+
+  // timer_stop is a subcommand type field for Follow-Me commands.
+  // Subcommand values: 0x06=Init, 0x02=Update, 0x04=Static pressure
+  d.timer_stop = follow_me_init_remaining_ > 0 ? FOLLOWME_SUBCOMMAND_INIT : FOLLOWME_SUBCOMMAND_UPDATE;
+  lastFollowMeTemperature_ = temperature;
+  hasFollowMeTemperature_ = true;
+  d.mode_flags = static_cast<ModeFlags>(static_cast<uint8_t>(lroundf(temperature)));
+  tx_data.update_crc();
 #endif
 }
 
@@ -636,7 +658,10 @@ void ClimateMideaXYE::set_static_pressure(uint8_t static_pressure) {
   auto &d = tx_data.message.data.standard;
   d.target_temperature.value = static_cast<uint8_t>(STATIC_PRESSURE_FLAG | (static_pressure & STATIC_PRESSURE_VALUE_MASK));
   d.timer_stop = FOLLOWME_SUBCOMMAND_STOP;
-  d.mode_flags = static_cast<ModeFlags>(lastFollowMeTemperature);
+  const uint8_t follow_me_temperature =
+      hasFollowMeTemperature_ ? static_cast<uint8_t>(lroundf(lastFollowMeTemperature_))
+                              : DEFAULT_FOLLOW_ME_TEMPERATURE;
+  d.mode_flags = static_cast<ModeFlags>(follow_me_temperature);
   tx_data.update_crc();
 
   if (this->mode == ClimateMode::CLIMATE_MODE_OFF) {
@@ -689,7 +714,11 @@ void ClimateMideaXYE::update_current_temperature_from_sensors_(bool &need_publis
   // Use follow_me_sensor as current_temperature if available, otherwise use internal temperature
   if (this->follow_me_sensor_ != nullptr && this->follow_me_sensor_->has_state() &&
       !std::isnan(this->follow_me_sensor_->state)) {
-    update_property(this->current_temperature, this->follow_me_sensor_->state, need_publish);
+    const float sensor_temperature = this->use_fahrenheit_
+                                         ? (this->follow_me_sensor_->state - FAHRENHEIT_CELSIUS_OFFSET) *
+                                               FAHRENHEIT_TO_CELSIUS_SCALE
+                                         : this->follow_me_sensor_->state;
+    update_property(this->current_temperature, sensor_temperature, need_publish);
   } else if (!std::isnan(this->internal_temperature_)) {
     update_property(this->current_temperature, this->internal_temperature_, need_publish);
   }
