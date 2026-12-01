@@ -91,6 +91,11 @@ constexpr uint8_t CAPABILITIES_SWING = static_cast<uint8_t>(xye::Capabilities::S
 /// Applies to both the XYE-bus internal temperature and any external follow_me sensor value.
 constexpr float VISUAL_CURRENT_TEMPERATURE_STEP = 0.01f;
 
+/// Number of QUERY responses whose reported mode, setpoint and fan are ignored after a SET is
+/// requested. Started when the SET is queued (a reply already in flight must not revert it) and
+/// restarted when the SET is transmitted.
+constexpr uint8_t POST_SET_GRACE_CYCLES = 2;
+
 constexpr uint8_t OP_FLAG_WATER_PUMP = static_cast<uint8_t>(xye::OperationFlags::WATER_PUMP);
 constexpr uint8_t OP_FLAG_WATER_LOCK = static_cast<uint8_t>(xye::OperationFlags::WATER_LOCK);
 
