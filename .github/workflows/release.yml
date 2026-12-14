@@ -7,6 +7,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   release-please:
@@ -18,3 +19,17 @@ jobs:
         with:
           config-file: .github/release-please-config.json
           manifest-file: .github/.release-please-manifest.json
+
+      # release-please opens its PR with GITHUB_TOKEN, and GitHub holds the
+      # pull_request workflows of such a PR until a maintainer approves them, so
+      # the required CI checks never report on their own. workflow_dispatch is
+      # exempt from that restriction: start CI on the release branch directly.
+      - name: Start CI on the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "autorelease: pending" \
+            --json headRefName --jq '.[].headRefName' |
+          while read -r branch; do
+            gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          done
