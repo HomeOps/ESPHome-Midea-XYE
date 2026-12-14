@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.19](https://github.com/HomeOps/ESPHome-Midea-XYE/compare/v0.2.18...v0.2.19) (2026-12-14)
+
+
+### Bug Fixes
+
+* drop unused wifi dependency so Ethernet-only boards validate ([#175](https://github.com/HomeOps/ESPHome-Midea-XYE/issues/175)) ([806961e](https://github.com/HomeOps/ESPHome-Midea-XYE/commit/806961e3363c188dcd9bbaf741d5bb8500e63b7d))
+* start post-SET grace when a SET is queued, so an in-flight reply cannot revert it ([#174](https://github.com/HomeOps/ESPHome-Midea-XYE/issues/174)) ([051246c](https://github.com/HomeOps/ESPHome-Midea-XYE/commit/051246c48cbd3dc1ae4a967eade9c35c27bad8a0)), closes [#173](https://github.com/HomeOps/ESPHome-Midea-XYE/issues/173)
+
 ## [0.2.18](https://github.com/HomeOps/ESPHome-Midea-XYE/compare/v0.2.17...v0.2.18) (2026-07-03)
 
 
