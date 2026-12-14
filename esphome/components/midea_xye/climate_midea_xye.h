@@ -238,8 +238,6 @@ class ClimateMideaXYE : public PollingComponent, public climate::Climate, public
   // When true, Follow-Me updates send a regular UPDATE subcommand (0x02).
   bool followMeInit;
   uint8_t lastFollowMeTemperature;
-  /// True once do_follow_me() has supplied a temperature, i.e. lastFollowMeTemperature is valid.
-  bool follow_me_temperature_known_{false};
   // Number of upcoming QUERY responses whose reported mode should be
   // ignored after we issue a SET. Prevents a transient mode flap
   // (e.g. cool -> off -> cool) while the unit acknowledges the new mode.
@@ -296,11 +294,6 @@ class ClimateMideaXYE : public PollingComponent, public climate::Climate, public
   uint32_t CalculateGetTime(uint8_t time);
   void update_current_temperature_from_sensors_(bool &need_publish);
   void on_follow_me_sensor_update_(float state);
-  /// Builds the Follow-Me (C6) frame for lastFollowMeTemperature into tx_data.
-  void build_follow_me_frame_();
-  /// Builds the Follow-Me frame that follows a SET. Returns false and leaves tx_data
-  /// untouched when the unit is off or no Follow-Me temperature has been supplied.
-  bool prepare_follow_me_refresh_();
 };
 
 }  // namespace xye
