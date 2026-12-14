@@ -52,6 +52,9 @@ void ClimateMideaXYE::control(const ClimateCall &call) {
     this->swing_mode = call.get_swing_mode().value();
   if (call.get_preset().has_value())
     this->preset = call.get_preset().value();
+  // A QUERY reply that is already in flight must not overwrite the requested state before the
+  // queued SET is built from it.
+  post_set_grace_ = POST_SET_GRACE_CYCLES;
   this->publish_state();
 
   if (controlState != ControlState::WAIT_DATA) {
@@ -91,6 +94,7 @@ void ClimateMideaXYE::setPowerState(bool state) {
     this->mode = this->last_on_mode_;
   else
     this->mode = ClimateMode::CLIMATE_MODE_OFF;
+  post_set_grace_ = POST_SET_GRACE_CYCLES;  // see control()
 
   if (controlState != ControlState::WAIT_DATA) {
     controlState = ControlState::SEND_SET;
@@ -291,7 +295,7 @@ void ClimateMideaXYE::update() {
   switch (controlState) {
     case ControlState::SEND_SET: {
       setTransmitParams();
-      post_set_grace_ = 2;
+      post_set_grace_ = POST_SET_GRACE_CYCLES;
       cmdSent = CLIENT_COMMAND_SET;
       sendRecv(cmdSent);
       break;
