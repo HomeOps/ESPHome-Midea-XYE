@@ -169,7 +169,9 @@ void ClimateMideaXYE::sendRecv(uint8_t cmdSent) {
             controlState = ControlState::SEND_QUERY_EXTENDED;
             break;
           case CLIENT_COMMAND_SET:
-            controlState = ControlState::SEND_FOLLOWME;
+            // tx_data still holds the SET frame, so SEND_FOLLOWME here would transmit
+            // it a second time. do_follow_me() queues its own frame when it has one.
+            controlState = ControlState::SEND_QUERY;
             break;
           case CLIENT_COMMAND_QUERY_EXTENDED:
             controlState = ControlState::SEND_QUERY;
