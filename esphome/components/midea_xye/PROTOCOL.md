@@ -722,11 +722,10 @@ If you want to dig further:
 ## Other buses on the same IDU — HA/HB
 
 Some Midea IDUs expose a **second** thermostat-bus terminal pair labelled **HA/HB**
-(also seen as H1/H2 or HBL on adjacent series) in addition to X/Y/E. This pair is
-used to connect Midea's premium wired thermostat, which gets a higher-bandwidth and
-more privileged channel into the IDU than XYE/CCM offers — notably, the proprietary
-thermostat can drive features such as native AUTO mode that XYE-connected controllers
-cannot.
+(also seen as H1/H2 or HBL on adjacent series) in addition to X/Y/E. Midea's wired
+wall controllers connect to it; the KJR-120X manual, for example, wires the controller's
+HA/HB terminals to the indoor unit's and notes that they have no polarity
+([manual](https://manualshive.com/en/manual/midea/kjr-120x-tfbg-e/1791569?page=10)).
 
 HA/HB is currently out of scope for this component. It is documented here so future
 contributors don't confuse it with XYE or assume the same interface hardware works.
