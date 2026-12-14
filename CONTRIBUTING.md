@@ -117,14 +117,17 @@ All commit messages and **PR titles** must follow the [Conventional Commits](htt
 
 | Prefix | When to use | Version bump |
 |--------|-------------|--------------|
-| `fix:` | Bug fix | patch (`0.1.x`) |
-| `feat:` | New feature | minor (`0.x.0`) |
+| `fix:` | Bug fix | patch (`0.2.x`) |
+| `feat:` | New feature | patch while the version is below `1.0.0`, minor after |
+| `feat!:` / `fix!:` | Breaking change | minor while the version is below `1.0.0`, major after |
 | `chore:` | Maintenance, CI, tooling — no release | none |
 | `docs:` | Documentation only — no release | none |
 | `refactor:` | Code restructure without behaviour change — no release | none |
 | `test:` | Adding or updating tests — no release | none |
 | `ci:` | CI/CD changes — no release | none |
 | `perf:` | Performance improvement | patch |
+
+Use `fix:` or `feat:` only when files under `esphome/components/` change. A PR that only adds or changes documentation, an example configuration, or a device profile uses `docs:`: the component itself is unchanged, so there is nothing to release.
 
 Examples:
 
@@ -134,8 +137,9 @@ feat: add outside temperature sensor for intelligent mode selection
 chore: update CI workflow for ESPHome compile checks
 ```
 
-> **Important:** GitHub squash-merges use the PR title as the commit message.  
-> Always set the PR title to match the conventional commit format above.
+> **Important:** GitHub squash-merges use the PR title as the commit message, so the PR title is what `release-please` reads.  
+> A title that does not match the format above is silently ignored: the change merges, but no release is cut and it never appears in the changelog.  
+> A maintainer will retitle a non-conforming PR, or return it, before merging.
 
 ---
 
@@ -168,6 +172,8 @@ Guidelines:
 3. Set the PR title using the conventional commit format (see above).
 4. Describe **what** changed and **why** in the PR description.
 5. Reference any related issues with `Closes #<issue>` or `Fixes #<issue>`.
+
+Both CI checks, `ESPHome Build Test` and `Native Unit Tests`, must pass before a PR can be merged. CI starts automatically when you open or update a PR. The one exception is a PR from a newly created GitHub account, where a maintainer has to approve the first run.
 
 ---
 
