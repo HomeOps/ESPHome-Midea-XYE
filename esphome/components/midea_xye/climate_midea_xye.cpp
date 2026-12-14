@@ -169,7 +169,11 @@ void ClimateMideaXYE::sendRecv(uint8_t cmdSent) {
             controlState = ControlState::SEND_QUERY_EXTENDED;
             break;
           case CLIENT_COMMAND_SET:
-            controlState = ControlState::SEND_FOLLOWME;
+            // The wired controller refreshes Follow-Me after a SET. tx_data still holds
+            // the SET frame here, so build the Follow-Me frame now; with nothing to
+            // send, resume polling instead of transmitting the SET frame a second time.
+            controlState = this->prepare_follow_me_refresh_() ? ControlState::SEND_FOLLOWME
+                                                              : ControlState::SEND_QUERY;
             break;
           case CLIENT_COMMAND_QUERY_EXTENDED:
             controlState = ControlState::SEND_QUERY;
@@ -601,6 +605,23 @@ void ClimateMideaXYE::do_follow_me(float temperature, bool beeper) {
   IrFollowMeData data(static_cast<uint8_t>(lroundf(temperature)), beeper);
   this->transmitter_.transmit(data);
 #else
+  lastFollowMeTemperature = static_cast<uint8_t>(lroundf(temperature));
+  this->follow_me_temperature_known_ = true;
+  this->build_follow_me_frame_();
+  // Only send if mode is something other than off.
+  // Wired controller does not send Follow-Me command when off.
+  if (this->mode != ClimateMode::CLIMATE_MODE_OFF) {
+    if (controlState != ControlState::WAIT_DATA) {
+      controlState = ControlState::SEND_FOLLOWME;
+    } else {
+      queuedCommand = ControlState::SEND_FOLLOWME;
+    }
+    ESP_LOGI(Constants::TAG, "Queued Follow-Me data.");
+  }
+#endif
+}
+
+void ClimateMideaXYE::build_follow_me_frame_() {
   // Prepare Follow-Me command for temperature update
   tx_data = TransmitData(Command::FOLLOW_ME, this->address_);
   auto &d = tx_data.message.data.standard;
@@ -613,20 +634,16 @@ void ClimateMideaXYE::do_follow_me(float temperature, bool beeper) {
   d.timer_stop = followMeInit ? FOLLOWME_SUBCOMMAND_UPDATE : FOLLOWME_SUBCOMMAND_INIT;
   if (!followMeInit)
     followMeInit = true;
-  lastFollowMeTemperature = static_cast<uint8_t>(lroundf(temperature));
   d.mode_flags = static_cast<ModeFlags>(lastFollowMeTemperature);
   tx_data.update_crc();
-  // Only send if mode is something other than off.
-  // Wired controller does not send Follow-Me command when off.
-  if (this->mode != ClimateMode::CLIMATE_MODE_OFF) {
-    if (controlState != ControlState::WAIT_DATA) {
-      controlState = ControlState::SEND_FOLLOWME;
-    } else {
-      queuedCommand = ControlState::SEND_FOLLOWME;
-    }
-    ESP_LOGI(Constants::TAG, "Queued Follow-Me data.");
-  }
-#endif
+}
+
+bool ClimateMideaXYE::prepare_follow_me_refresh_() {
+  // The wired controller does not send Follow-Me while the unit is off.
+  if (this->mode == ClimateMode::CLIMATE_MODE_OFF || !this->follow_me_temperature_known_)
+    return false;
+  this->build_follow_me_frame_();
+  return true;
 }
 
 void ClimateMideaXYE::set_static_pressure(uint8_t static_pressure) {
