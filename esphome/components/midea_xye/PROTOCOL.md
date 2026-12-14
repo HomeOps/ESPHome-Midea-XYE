@@ -722,11 +722,10 @@ If you want to dig further:
 ## Other buses on the same IDU — HA/HB
 
 Some Midea IDUs expose a **second** thermostat-bus terminal pair labelled **HA/HB**
-(also seen as H1/H2 or HBL on adjacent series) in addition to X/Y/E. This pair is
-used to connect Midea's premium wired thermostat, which gets a higher-bandwidth and
-more privileged channel into the IDU than XYE/CCM offers — notably, the proprietary
-thermostat can drive features such as native AUTO mode that XYE-connected controllers
-cannot.
+(also seen as H1/H2 or HBL on adjacent series) in addition to X/Y/E. Midea's wired
+wall controllers connect to it; the KJR-120X manual, for example, wires the controller's
+HA/HB terminals to the indoor unit's and notes that they have no polarity
+([manual](https://manualshive.com/en/manual/midea/kjr-120x-tfbg-e/1791569?page=10)).
 
 HA/HB is currently out of scope for this component. It is documented here so future
 contributors don't confuse it with XYE or assume the same interface hardware works.
@@ -760,62 +759,87 @@ app to lose access to extended-query data (current power usage, blower CFM) —
 consistent with bus arbitration handing those polls to the wired controller
 instead of the app's gateway.
 
-### Electrical layer — not standard RS-485
+### Physical layer — HBS-style, not RS-485
 
-A voltmeter reading across an idle HA/HB pair on one reporter's unit measures
-**~18.5 VDC**, consistent with MidATRIX's "19 V+" observation on the
-backfed XYE port of the same controller family. That voltage is **outside the
-standard RS-485 common-mode range** (−7 V to +12 V; some "extended" parts go to
-±25 V), so HA/HB is almost certainly not plain RS-485. Plugging this project's
-XYE RS-485 dongle into HA/HB will at best log garbage and at worst destroy the
-transceiver.
+HA/HB has been decoded end to end by MidATRIX in
+[MidATRIX/midea-hahb](https://github.com/MidATRIX/midea-hahb), from a ~3½-day capture on a Senville (Midea OEM)
+3-ton ducted inverter with a **KJR-120W/MBF** wired controller
+([At a glance](https://github.com/MidATRIX/midea-hahb#at-a-glance)). Everything below that is not otherwise linked
+comes from that repository, which tags each finding with its own confidence level.
 
-Likely PHY options (need a scope capture to disambiguate):
+- **Two wires, no polarity, ~19 V DC plus data.** The DC powers the wall controller
+  and the data rides on top ([Physical layer](https://github.com/MidATRIX/midea-hahb#1-physical-layer)).
+- **AMI line code**, the scheme of the Japanese Home Bus System (HBS): a mark is a short
+  pulse whose polarity alternates, so the data averages to zero. A cell with a mark is
+  `0`, an empty cell is `1` ([Physical layer](https://github.com/MidATRIX/midea-hahb#1-physical-layer)).
+- **Cell time 41.67 µs** (24,000 cells/s), **10 cells per byte**: a stuffed `0`, the
+  high nibble, a stuffed `0`, the low nibble, each nibble LSB first
+  ([Bits to bytes](https://github.com/MidATRIX/midea-hahb#2-bits-to-bytes)).
+- **Half duplex.** The wall controller is the bus master on a 300 ms slot clock; the
+  IDU answers at address 0 about 38 ms after a request
+  ([At a glance](https://github.com/MidATRIX/midea-hahb#at-a-glance)).
 
-- **Single-ended load modulation** — bus rests at ~18 V; the talker sinks current to
-  pull it low for each bit. Common on long-run HVAC thermostat wiring because the
-  same pair powers the thermostat.
-- **Low-amplitude differential AC-coupled on a DC bias** — 18 V is just power; a
-  ±0.5–1 V differential signal rides on top. Requires an isolated extended-common-
-  mode transceiver (e.g. ADM2582E, ISO1500, MAX22500E) to sniff.
-- **Current loop / Modbus-over-current variant** — bus voltage dips during bit
-  transitions rather than swinging cleanly.
+Independent observations agree:
 
-### Relationship to S1/S2 and XYE
+- On a KJR-120W/MBF, the HA/HB interface uses HBS signalling through an **MM1192**
+  transceiver chip ([forum post #247](https://community.home-assistant.io/t/midea-a-c-via-local-xye/857679/247)).
+- On a KJR-120M/BGEF, HA/HB behaves as "XYE with a higher bitrate", with the line
+  driver capacitor-coupled onto the wires ([forum post #203](https://community.home-assistant.io/t/midea-a-c-via-local-xye/857679/203)).
 
-Functionally HA/HB is **IDU ↔ thermostat**, not IDU ↔ ODU — so it is *not* the same
-bus as S1/S2 (which MidATRIX documents). But because Midea reuses internal
-high-bandwidth protocols across product lines, the **message-layer frame format**
-(`0xA0` preamble, length-prefixed payload, CRC-16/MODBUS — see [Framing
-differences](#framing-differences-not-directly-comparable)) is a reasonable starting
-guess once you have HA/HB bytes off the wire. The endpoints (thermostat address vs.
-ODU address) and message IDs will differ.
+**Do not connect an RS-485 transceiver.** One user connected only the A/B lines of a
+MAX485 module to a controller's HA/HB terminals, and the unit showed an error and
+restarted
+([forum post](https://community.home-assistant.io/t/midea-branded-ac-s-with-esphome-no-cloud/265236/648)).
 
-If anyone captures HA/HB traffic and validates this guess, please open an issue —
-no public reverse-engineering of the Midea premium-thermostat bus exists today, and
-that gap is the most likely explanation for what the proprietary thermostat does
-that an XYE-connected controller can't.
+### Message layer — XYE-style frames
 
-### Investigation checklist
+HA/HB carries the same `AA … 55` frame structure as XYE, not the `0xA0`-preamble
+framing of S1/S2:
 
-Before guessing the protocol, characterise the PHY:
+- Commands seen: `C0`, `C3`, `C4`, `C6`, `AC` and `D0`. Every frame ends in an 8-bit
+  sum; `D0` and `AC` also carry a CRC-8/MAXIM
+  ([Frame formats](https://github.com/MidATRIX/midea-hahb#3-frame-formats-and-integrity-checks)).
+- **`D0`** is a 32-byte status broadcast that is not part of XYE. One capture describes
+  it as "containing essentially everything you see on the thermostat screen"
+  ([forum post #247](https://community.home-assistant.io/t/midea-a-c-via-local-xye/857679/247)).
+- Replies can be followed by **class-04 records** (`len 04 subtype … CRC`) that relay the
+  IDU↔ODU S1/S2 telemetry, one block every 33.6 s
+  ([At a glance](https://github.com/MidATRIX/midea-hahb#at-a-glance)). MidATRIX summarises the bus as one that "fully
+  carries XYE and S1S2"
+  ([forum post](https://community.home-assistant.io/t/full-telemetry-for-midea-based-mini-splits-centrally-ducted-units/1015912/29)).
+- Raw captures from a KJR-120M/BGEF are published in
+  [fabcoded/HVAC-shark-dumps](https://github.com/fabcoded/HVAC-shark-dumps/tree/master/Midea-XtremeSaveBlue-display/Session%203)
+  ([forum post #203](https://community.home-assistant.io/t/midea-a-c-via-local-xye/857679/203)).
 
-1. Confirm the model number and check the IDU wiring diagram (often inside the
-   front cover) — the diagram identifies each terminal pair and may name HA/HB
-   explicitly.
-2. Scope the line: any USB scope (Hantek 6022BE / Owon / Analog Discovery) AC-coupled
-   on one wire referenced to chassis GND, ~2 V/div, capture during a known thermostat
-   command (power on/off, change setpoint). The waveform identifies the PHY:
-   - Clean ±2.5 V symmetric swing on 18 V DC → AC-coupled differential.
-   - Bus dropping 18 V → ~0 V in bit-shaped pulses → single-ended pulldown.
-   - Asymmetric rise/fall → load modulation.
-3. Once the PHY is known, build the interface accordingly:
-   - Differential → isolated extended-common-mode RS-485 transceiver.
-   - Single-ended pulldown → optocoupler + comparator.
-   - Load modulation → custom analog front-end.
-4. With clean bytes on a serial port, try MidATRIX's frame validator first
-   (`0xA0` preamble, CRC-16/MODBUS). If frames pass CRC, the message-layer protocol
-   is shared with S1/S2 and reuse of their decoder framework becomes practical.
+### Receiver hardware
+
+No off-the-shelf HA/HB adapter has been reported. Front ends that have been used or
+proposed:
+
+- **MM1192 + ESP32.** MidATRIX's receiver: an MM1192 HBS transceiver feeding edge
+  timestamps to an ESP32, decoded in Python
+  ([Method](https://github.com/MidATRIX/midea-hahb#9-method-sources-and-confidence)). Before that, MidATRIX started with
+  "a trimpot and LM393"
+  ([forum post](https://community.home-assistant.io/t/panasonic-paci-commercial-unit-wired-controller-protocol-2-wire-bus-anyone-working-on-this/996275/41)).
+- **The MM1192 circuit in Midea's own adapters.** The MFB-X/MFB-C boards convert the
+  display board's single-wire UART to HA/HB or XYE; the reference circuit appears in
+  patent [CN112556105B](https://patents.google.com/patent/CN112556105B/)
+  ([forum post #217](https://community.home-assistant.io/t/midea-a-c-via-local-xye/857679/217)).
+- **MAX22088 (Analog Devices).** An HBS transceiver that can draw its supply from the
+  bus, with a 5 V regulator for loads up to 70 mA and data rates up to 200 kbps
+  ([product page](https://www.analog.com/en/products/max22088.html)). It is the front
+  end of the [P1P2MQTT](https://github.com/Arnold-n/P1P2MQTT) bridge for Daikin's HBS
+  bus. Its use on Midea HA/HB has not been reported.
+
+Listening is safe with a proper receiver; **transmitting** onto the bus can disrupt or
+damage the equipment ([warning](https://github.com/MidATRIX/midea-hahb#midea-hahb-bus-protocol)).
+
+### Implications for this component
+
+HA/HB is a different physical layer from X/Y/E, so the RS-485 hardware this component
+uses cannot read it. Because the frames are XYE-style, a future HA/HB front end could
+reuse the existing frame definitions in `xye.h`; the bit-level decoding (AMI cells,
+nibble stuffing) and the `D0`/class-04 frames would be new.
 
 ## References
 
@@ -859,6 +883,7 @@ Before guessing the protocol, characterise the PHY:
 
 ## Version History
 
+- **v1.4** (2026-12-14): Replaced the speculative HA/HB physical-layer, framing and investigation notes with the published decoding in [MidATRIX/midea-hahb](https://github.com/MidATRIX/midea-hahb) and Home Assistant Community findings: HBS-style AMI signalling, XYE-style frames, the `D0` and class-04 records, and receiver hardware.
 - **v1.3** (2026-07-27): Corrected the CRC Calculation section. The prose and the worked example both excluded the prologue from the checksum sum, contradicting `compute_protocol_crc()` in `xye.h`, which skips only the CRC slot — an error of exactly `0x55`. Replaced with the reference implementation and a worked example verified against the captured MD17I-017HW reply, and added a note that byte 13 (command complement) is not the CRC.
 - **v1.2** (2026-06-15): Incorporated MidATRIX May 2026 community posts: dual candidate interpretations for C0 bytes 28-29 (IDU EEV position 16-bit LE vs Oil Return Cycle counter), critical HA/HB→XYE 19 V backfeed safety warning on KJR-120W/MBF, retired the obsolete AC-voltage and temperature byte-28 hypotheses.
 - **v1.1** (2026-05-24): Added "Related Protocols — S1/S2 bus" section with MidATRIX cross-reference and byte-28 hypotheses
