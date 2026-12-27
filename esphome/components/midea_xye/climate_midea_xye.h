@@ -242,6 +242,11 @@ class ClimateMideaXYE : public PollingComponent, public climate::Climate, public
   // ignored after we issue a SET. Prevents a transient mode flap
   // (e.g. cool -> off -> cool) while the unit acknowledges the new mode.
   uint8_t post_set_grace_{0};
+  // True while a SET from control()/setPowerState() has not been transmitted yet: scheduled
+  // for the next update(), or queued behind the frame currently in flight.
+  bool set_pending_() const {
+    return controlState == ControlState::SEND_SET || queuedCommand == ControlState::SEND_SET;
+  }
 
  protected:
   uart::UARTComponent *uart_;

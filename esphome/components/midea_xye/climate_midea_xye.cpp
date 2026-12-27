@@ -601,6 +601,12 @@ void ClimateMideaXYE::do_follow_me(float temperature, bool beeper) {
   IrFollowMeData data(static_cast<uint8_t>(lroundf(temperature)), beeper);
   this->transmitter_.transmit(data);
 #else
+  if (this->set_pending_()) {
+    // There is one state/queue slot, so taking it here would drop the SET. Return before
+    // followMeInit is touched, or an INIT that was never sent would count as sent.
+    ESP_LOGD(Constants::TAG, "SET pending; skipping this Follow-Me update.");
+    return;
+  }
   // Prepare Follow-Me command for temperature update
   tx_data = TransmitData(Command::FOLLOW_ME, this->address_);
   auto &d = tx_data.message.data.standard;
